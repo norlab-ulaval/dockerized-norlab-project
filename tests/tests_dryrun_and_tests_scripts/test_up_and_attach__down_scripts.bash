@@ -41,3 +41,5 @@ bash "${DNA_LIB_EXEC_PATH:?err}"/build.develop.bash
 
 bash "${DNA_LIB_EXEC_PATH:?err}"/up_and_attach.bash --service project-develop -- bash -c "echo -e \"\nExecute up and attach test command\nWe are in! Execute tree command...\n\" && tree -L 2 -a \$(pwd) && echo \$(printenv | grep -e DN_SSH_ -e DN_GDB_)"
 
+bash "${DNA_LIB_EXEC_PATH:?err}"/down.bash
+
