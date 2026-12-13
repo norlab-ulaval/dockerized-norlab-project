@@ -24,12 +24,14 @@ function dna::down_command() {
   n2st::set_is_teamcity_run_environment_variable
 
   # ....Device specific config.......................................................................
-  compose_path=".dockerized_norlab/configuration"
+  compose_path="${DNA_ROOT:?err}/src/lib/core/docker"
 
   if [[ ${IMAGE_ARCH_AND_OS:?err} == 'l4t/arm64' ]]; then
     the_compose_file=docker-compose.run.jetson.yaml
   elif [[ $IMAGE_ARCH_AND_OS == 'darwin/arm64' ]]; then
     the_compose_file=docker-compose.run.darwin.yaml
+    DN_DARWIN_HOSTNAME=$(hostname -s)
+    export DN_DARWIN_HOSTNAME
   elif [[ $IMAGE_ARCH_AND_OS == 'linux/x86' ]]; then
     the_compose_file=docker-compose.run.linux-x86.yaml
   elif [[ $IMAGE_ARCH_AND_OS == 'linux/arm64' ]]; then
@@ -38,7 +40,10 @@ function dna::down_command() {
     n2st::print_msg_error_and_exit "Support for current host os/aarch ${MSG_DIMMED_FORMAT}$(uname -m)/$(uname)${MSG_END_FORMAT} not implemented yet!  Feel free to open a feature request on ${MSG_DIMMED_FORMAT}${DNA_GIT_REMOTE_URL}/issues${MSG_END_FORMAT}. Will work on it ASP."
   fi
 
-  dna::excute_compose --verbosity 1 --compose-path "${compose_path}" -f "${the_compose_file}" --docker-cmd down -- "${remaining_args[@]}"
+  # Note: All services are assigned a compose profile (see docker-compose.run.main.yaml).
+  #   'docker compose down' only acts on services from active profiles, so without the
+  #   following profiles enabled it would silently do nothing.
+  COMPOSE_PROFILES="develop,deploy" dna::excute_compose --verbosity 1 --compose-path "${compose_path}" -f "${the_compose_file}" --docker-cmd down -- "${remaining_args[@]}"
   exit_code=$?
 
   # ....Teardown...................................................................................
