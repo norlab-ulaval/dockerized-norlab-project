@@ -133,6 +133,67 @@ function dna::apptainer_target_suffix() {
 
 
 # =================================================================================================
+# Prints the shared Apptainer module-selection logic used by generated HPC scripts.
+function dna::print_apptainer_module_loader_snippet() {
+  cat <<'APPTAINER_MODULE_LOADER_EOF'
+# ====Load Apptainer module (HPC module system)====================================================
+_apptainer_try_module_candidates() {
+  local -a _APPTAINER_MODULE_CANDIDATES=()
+  local _APPTAINER_CANDIDATE
+  local _APPTAINER_SEEN=" "
+
+  if [[ -n "${APPTAINER_MODULE:-}" ]]; then
+    _APPTAINER_MODULE_CANDIDATES+=("${APPTAINER_MODULE}")
+  fi
+  while IFS= read -r _APPTAINER_CANDIDATE; do
+    [[ -n "${_APPTAINER_CANDIDATE}" ]] && _APPTAINER_MODULE_CANDIDATES+=("${_APPTAINER_CANDIDATE}")
+  done < <( module -t avail apptainer 2>&1 | grep -oE '^apptainer/[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -u | sort -t/ -k2 -V -r )
+  while IFS= read -r _APPTAINER_CANDIDATE; do
+    [[ -n "${_APPTAINER_CANDIDATE}" ]] && _APPTAINER_MODULE_CANDIDATES+=("${_APPTAINER_CANDIDATE}")
+  done < <( module spider apptainer 2>&1 | grep -oE 'apptainer/[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -u | sort -t/ -k2 -V -r )
+  _APPTAINER_MODULE_CANDIDATES+=("apptainer")
+
+  for _APPTAINER_CANDIDATE in "${_APPTAINER_MODULE_CANDIDATES[@]}"; do
+    [[ "${_APPTAINER_SEEN}" == *" ${_APPTAINER_CANDIDATE} "* ]] && continue
+    _APPTAINER_SEEN+="${_APPTAINER_CANDIDATE} "
+    if module load "${_APPTAINER_CANDIDATE}" &>/dev/null && command -v apptainer &>/dev/null; then
+      echo "[info] Loaded Apptainer Lmod module '${_APPTAINER_CANDIDATE}' -> $( command -v apptainer ) ($( apptainer --version 2>/dev/null ))" 1>&2
+      return 0
+    fi
+    module unload "${_APPTAINER_CANDIDATE}" &>/dev/null || true
+  done
+  return 1
+}
+
+if ! command -v apptainer &>/dev/null && command -v module &>/dev/null; then
+  if ! _apptainer_try_module_candidates; then
+    _APPTAINER_STDENV_FALLBACKS="${APPTAINER_STDENV_FALLBACKS-StdEnv/2026 StdEnv/2023}"
+    for _APPTAINER_STDENV in ${_APPTAINER_STDENV_FALLBACKS}; do
+      [[ -z "${_APPTAINER_STDENV}" ]] && continue
+      if module load "${_APPTAINER_STDENV}" &>/dev/null; then
+        echo "[info] Loaded Lmod module '${_APPTAINER_STDENV}'; retrying Apptainer module selection." 1>&2
+        _apptainer_try_module_candidates && break
+      fi
+    done
+  fi
+fi
+if ! command -v apptainer &>/dev/null; then
+  echo "[error] Unable to find or load Apptainer: 'apptainer' is not on PATH." 1>&2
+  if command -v module &>/dev/null; then
+    echo "[hint] Inspect available versions with: module load StdEnv/2026; module spider apptainer" 1>&2
+    echo "[hint] Override selection with APPTAINER_MODULE=apptainer/<version>." 1>&2
+    echo "[hint] Try other hierarchies with APPTAINER_STDENV_FALLBACKS='StdEnv/<year> ...'." 1>&2
+  else
+    echo "[hint] Install Apptainer or load it into PATH before running this script." 1>&2
+  fi
+  exit 1
+fi
+
+APPTAINER_MODULE_LOADER_EOF
+}
+
+
+# =================================================================================================
 # Generates a dna_tar_to_apptainer_sif_converter.sh helper script to be run on the HPC server.
 #
 # This script converts the Docker tar archive to an Apptainer SIF file.
@@ -209,6 +270,9 @@ DOCUMENTATION_BUFFER=$( cat <<'EOF'
 #   APPTAINER_BUILD_COMPRESS=<comp[:level]>
 #       squashfs compressor for apptainer >= 1.4.0 (default none — smallest but slowest).
 #       Faster alternatives: zstd:3, lz4, or none (near-uncompressed, fastest). Ignored on < 1.4.0.
+#   APPTAINER_MODULE=<module>  Try this Apptainer module first (e.g. apptainer/1.4.5).
+#   APPTAINER_STDENV_FALLBACKS="StdEnv/2026 StdEnv/2023"
+#       Space-separated StdEnv modules to try if automatic Apptainer module selection fails.
 #
 # Requires:
 #   - apptainer installed on the HPC server
@@ -404,17 +468,9 @@ mkdir -p "${_APPTAINER_SCRATCH_TMP_ROOT}"
 export APPTAINER_CACHEDIR="$( mktemp -d -p "${_APPTAINER_SCRATCH_TMP_ROOT}" )"
 export APPTAINER_TMPDIR="$( mktemp -d -p "${_APPTAINER_SCRATCH_TMP_ROOT}" )"
 
-# ====Load Apptainer module (HPC module system)====================================================
-if command -v module &>/dev/null; then
-  _APPTAINER_LATEST_VERSION="$( module spider apptainer 2>&1 | grep -oE 'apptainer/[0-9]+\.[0-9]+\.[0-9]+' | sed 's|apptainer/||' | sort -V | tail -1 )"
-  if [[ -n "${_APPTAINER_LATEST_VERSION}" ]]; then
-    echo "[info] Loading Apptainer module version: ${_APPTAINER_LATEST_VERSION}" 1>&2
-    module load "apptainer/${_APPTAINER_LATEST_VERSION}"
-  else
-    echo "[info] Loading default Apptainer module" 1>&2
-    module load apptainer
-  fi
-fi
+SCRIPT_EOF
+  dna::print_apptainer_module_loader_snippet >> "${script_path}"
+  cat >> "${script_path}" << 'SCRIPT_EOF'
 
 # Build the SIF to APPTAINER_TMPDIR (scratch space, set above), then move it to the final destination.
 SIF_STAGING_DIR="${APPTAINER_TMPDIR:-/tmp}"
@@ -760,6 +816,9 @@ DOCUMENTATION_BUFFER=$( cat <<'EOF'
 #   APPTAINER_BUILD_COMPRESS=<comp[:level]>
 #       squashfs compressor for apptainer >= 1.4.0 (default 'default' = apptainer's own choice).
 #       Alternatives: zstd:3, lz4, gzip:6, or none (uncompressed, largest). Ignored on < 1.4.0.
+#   APPTAINER_MODULE=<module>  Try this Apptainer module first (e.g. apptainer/1.4.5).
+#   APPTAINER_STDENV_FALLBACKS="StdEnv/2026 StdEnv/2023"
+#       Space-separated StdEnv modules to try if automatic Apptainer module selection fails.
 #
 # Requires:
 #   - apptainer installed on the HPC server
@@ -961,16 +1020,11 @@ else
   echo "[info] Persistent OCI blob cache: ${APPTAINER_CACHEDIR}" 1>&2
 fi
 
-# ====Load Apptainer module (HPC module system)====================================================
+SCRIPT_EOF
+  dna::print_apptainer_module_loader_snippet >> "${script_path}"
+  cat >> "${script_path}" << 'SCRIPT_EOF'
+
 if command -v module &>/dev/null; then
-  _APPTAINER_LATEST_VERSION="$( module spider apptainer 2>&1 | grep -oE 'apptainer/[0-9]+\.[0-9]+\.[0-9]+' | sed 's|apptainer/||' | sort -V | tail -1 )"
-  if [[ -n "${_APPTAINER_LATEST_VERSION}" ]]; then
-    echo "[info] Loading Apptainer module version: ${_APPTAINER_LATEST_VERSION}" 1>&2
-    module load "apptainer/${_APPTAINER_LATEST_VERSION}"
-  else
-    echo "[info] Loading default Apptainer module" 1>&2
-    module load apptainer
-  fi
   # Compute nodes on some HPC clusters (e.g. Alliance Canada / compute_canada) have no direct
   # outbound internet access. The `httpproxy` module exports proxy env vars that give them outbound
   # HTTP(S). It MUST NOT be loaded on a login node (which has direct internet): routing docker.io
@@ -1286,7 +1340,7 @@ SCRIPT_EOF
 #
 # This script:
 #   1. Sets up the expected super-project directory structure on the HPC server.
-#   2. Loads the Apptainer module (module load apptainer).
+#   2. Loads an available Apptainer module (or uses Apptainer already on PATH).
 #   3. Runs 'apptainer registry login docker.io' interactively so that the user can provide
 #      their Docker Hub username and password (no secret management required).
 #
@@ -1487,20 +1541,9 @@ a resource-capped login node). Pass `--help` to any script for the full option l
 README_EOF
 echo "[done] artifact/apptainer/README.md written." 1>&2
 
-# ====Load Apptainer module (HPC module system)====================================================
-if command -v module &>/dev/null; then
-  # Try to load the highest available apptainer version; fallback to default
-  _APPTAINER_LATEST_VERSION="$( module spider apptainer 2>&1 | grep -oE 'apptainer/[0-9]+.[0-9]+.[0-9]+' | sed 's|apptainer/||' | sort -V | tail -1 )"
-  if [[ -n "${_APPTAINER_LATEST_VERSION}" ]]; then
-    echo "[info] Loading Apptainer module version: ${_APPTAINER_LATEST_VERSION}" 1>&2
-    module load "apptainer/${_APPTAINER_LATEST_VERSION}"
-  else
-    echo "[info] Loading default Apptainer module" 1>&2
-    module load apptainer
-  fi
-else
-  echo "[info] No 'module' command found — assuming apptainer is already in PATH." 1>&2
-fi
+SCRIPT_EOF
+  dna::print_apptainer_module_loader_snippet >> "${script_path}"
+  cat >> "${script_path}" << 'SCRIPT_EOF'
 
 # ====Authenticate with Docker registry interactively=============================================
 echo "[info] Authenticating with Docker registry (docker.io)..." 1>&2

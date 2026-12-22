@@ -729,7 +729,7 @@ teardown_file() {
   rm -rf "${output_dir}"
 }
 
-@test "dna::generate_apptainer_build_sif_script › dna_tar_to_apptainer_sif_converter.sh contains module load apptainer before apptainer build" {
+@test "dna::generate_apptainer_build_sif_script › selects loadable Apptainer modules before apptainer build" {
   local output_dir
   output_dir=$(mktemp -d)
 
@@ -744,10 +744,110 @@ teardown_file() {
 
   run cat "${output_dir}/dna_tar_to_apptainer_sif_converter.sh"
   assert_success
-  # Version-aware module load: try highest version via module spider, fallback to default
-  assert_output --partial "module load apptainer"
+  # Try modules loadable in the active hierarchy before spider-only versions.
+  assert_output --partial 'module load "${_APPTAINER_CANDIDATE}"'
+  assert_output --partial "module -t avail apptainer"
   assert_output --partial "module spider apptainer"
-  assert_output --partial "_APPTAINER_LATEST_VERSION"
+  assert_output --partial "APPTAINER_STDENV_FALLBACKS"
+
+  rm -rf "${output_dir}"
+}
+
+@test "shared Apptainer module loader selects a loadable version ahead of spider-only versions" {
+  local loader_file
+  loader_file=$(mktemp)
+
+  bash -c "
+    source ${MOCK_DNA_DIR}/src/lib/core/utils/import_dna_lib.bash
+    source ${MOCK_DNA_DIR}/src/lib/core/utils/apptainer_tools.bash
+    dna::print_apptainer_module_loader_snippet > '${loader_file}'
+  "
+
+  run env APPTAINER_LOADER_FILE="${loader_file}" bash -c '
+    set -e
+    module() {
+      case "$1:$2:$3" in
+        -t:avail:apptainer) printf "apptainer/1.4.5\\n" ;;
+        spider:apptainer:) printf "apptainer/1.5.4\\napptainer/1.4.5\\n" ;;
+        load:apptainer/1.5.4:) return 1 ;;
+        load:apptainer/1.4.5:) APPTAINER_MOCK_LOADED=1; return 0 ;;
+        unload:*) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+    command() {
+      if [[ "$1" == "-v" && "$2" == "apptainer" ]]; then
+        [[ "${APPTAINER_MOCK_LOADED:-0}" == "1" ]] || return 1
+        printf "/mock/bin/apptainer\\n"
+      else
+        builtin command "$@"
+      fi
+    }
+    apptainer() { printf "apptainer version 1.4.5\\n"; }
+    source "${APPTAINER_LOADER_FILE}"
+  '
+  assert_success
+  assert_output --partial "Loaded Apptainer Lmod module 'apptainer/1.4.5'"
+
+  rm -f "${loader_file}"
+}
+
+@test "shared Apptainer module loader exits with hints when no module can load" {
+  local loader_file
+  loader_file=$(mktemp)
+
+  bash -c "
+    source ${MOCK_DNA_DIR}/src/lib/core/utils/import_dna_lib.bash
+    source ${MOCK_DNA_DIR}/src/lib/core/utils/apptainer_tools.bash
+    dna::print_apptainer_module_loader_snippet > '${loader_file}'
+  "
+
+  run env APPTAINER_LOADER_FILE="${loader_file}" bash -c '
+    set -e
+    module() {
+      case "$1:$2:$3" in
+        -t:avail:apptainer) printf "apptainer/1.5.4\\n" ;;
+        spider:apptainer:) printf "apptainer/1.5.4\\n" ;;
+        unload:*) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+    command() {
+      if [[ "$1" == "-v" && "$2" == "apptainer" ]]; then return 1; fi
+      builtin command "$@"
+    }
+    source "${APPTAINER_LOADER_FILE}"
+  '
+  assert_failure
+  assert_output --partial "Unable to find or load Apptainer"
+  assert_output --partial "APPTAINER_MODULE=apptainer/<version>"
+  assert_output --partial "APPTAINER_STDENV_FALLBACKS"
+
+  rm -f "${loader_file}"
+}
+
+@test "generated Apptainer scripts contain the shared loader and pass bash syntax checks" {
+  local output_dir
+  output_dir=$(mktemp -d)
+
+  bash -c "
+    source ${MOCK_DNA_DIR}/src/lib/core/utils/import_dna_lib.bash
+    export SUPER_PROJECT_ROOT='${MOCK_PROJECT_ROOT}'
+    source ${MOCK_DNA_DIR}/src/lib/core/utils/apptainer_tools.bash
+    dna::generate_apptainer_build_sif_script 'test-project.tar' 'test-project.sif' '${output_dir}'
+    dna::generate_registry_to_apptainer_sif_script 'norlabulaval/test-project:latest' 'test-project.sif' '${output_dir}'
+    dna::generate_hpc_server_config_script '${output_dir}'
+  "
+
+  for script in \
+    "${output_dir}/dna_tar_to_apptainer_sif_converter.sh" \
+    "${output_dir}/dna_registry_to_apptainer_sif_converter.sh" \
+    "${output_dir}/dna_hpc_server_config.bash"; do
+    run bash -n "${script}"
+    assert_success
+    run grep -F "_apptainer_try_module_candidates" "${script}"
+    assert_success
+  done
 
   rm -rf "${output_dir}"
 }
@@ -1614,7 +1714,7 @@ export -f docker
   assert_output --partial '--docker-login'
 }
 
-@test "dna::generate_registry_to_apptainer_sif_script › generated script contains version-aware module load apptainer" {
+@test "dna::generate_registry_to_apptainer_sif_script › generated script selects loadable Apptainer modules" {
   run bash -c "
     source ${MOCK_DNA_DIR}/src/lib/core/utils/import_dna_lib.bash
     export SUPER_PROJECT_ROOT='${MOCK_PROJECT_ROOT}'
@@ -1627,10 +1727,10 @@ export -f docker
     cat \"\${output_dir}/dna_registry_to_apptainer_sif_converter.sh\"
   "
   assert_success
-  # Version-aware module load: try highest version via module spider, fallback to default
-  assert_output --partial 'module load apptainer'
+  assert_output --partial 'module load "${_APPTAINER_CANDIDATE}"'
+  assert_output --partial 'module -t avail apptainer'
   assert_output --partial 'module spider apptainer'
-  assert_output --partial '_APPTAINER_LATEST_VERSION'
+  assert_output --partial 'APPTAINER_STDENV_FALLBACKS'
 }
 
 @test "dna::generate_registry_to_apptainer_sif_script › httpproxy only loads inside a SLURM job (never on the login node)" {
@@ -1822,7 +1922,7 @@ export -f docker
   rm -rf "${output_dir}"
 }
 
-@test "dna::generate_hpc_server_config_script › generated script contains version-aware module load apptainer" {
+@test "dna::generate_hpc_server_config_script › generated script selects loadable Apptainer modules" {
   local output_dir
   output_dir=$(mktemp -d)
 
@@ -1834,10 +1934,10 @@ export -f docker
 
   run cat "${output_dir}/dna_hpc_server_config.bash"
   assert_success
-  # Version-aware module load: try highest version via module spider, fallback to default
-  assert_output --partial "module load apptainer"
+  assert_output --partial 'module load "${_APPTAINER_CANDIDATE}"'
+  assert_output --partial "module -t avail apptainer"
   assert_output --partial "module spider apptainer"
-  assert_output --partial "_APPTAINER_LATEST_VERSION"
+  assert_output --partial "APPTAINER_STDENV_FALLBACKS"
 
   rm -rf "${output_dir}"
 }

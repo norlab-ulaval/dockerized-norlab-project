@@ -51,7 +51,11 @@ function dna::global_install_hack() {
 
   # ....pytest related.............................................................................
   # https://github.com/Teemu/pytest-sugar
-  pip3 install 'pytest-sugar'
+  # Note: Dropped. Every release up to 1.1.1 passes a `str` nodeid to
+  # `TerminalReporter._locationline`, which pytest>=9 expects as a `NodeId`. It crashes every pytest
+  # session with `INTERNALERROR> AttributeError: 'str' object has no attribute 'path'` (e.g., PyCharm
+  # run configurations). pytest takes priority; re-enable once a release supports pytest 9.
+  #pip3 install 'pytest-sugar'
 
   # ....Hydra related..............................................................................
   pip3 install 'hydra-core >= 1.3'

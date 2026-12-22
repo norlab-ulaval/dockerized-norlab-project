@@ -260,7 +260,7 @@ bash artifact/apptainer/dna_hpc_server_config.bash
 
 This script:
 1. Creates all expected super-project directories (`artifact/apptainer/`, `artifact/optuna_storage/`, `artifact/slurm_jobs_logs/`, `artifact/tensorboard_tmp/`, `data/external_data/`, `data/repository_data/`, `data/shared_data/`, `slurm_jobs/`, `src/`, `utilities/`).
-2. Loads Apptainer via `module load apptainer/<latest-version>` (tries the highest available version via `module spider`, falls back to the default).
+2. Loads the first Apptainer module that is available in the active module hierarchy and successfully exposes `apptainer`; spider-only versions are attempted only after currently available versions. `APPTAINER_MODULE` can prioritize a specific module, and `APPTAINER_STDENV_FALLBACKS` configures StdEnv hierarchies to try if needed.
 3. Prompts for your Docker Hub username and runs `apptainer registry login --username <username> docker://docker.io` interactively. No secrets are stored by DNA.
 
 > 💡 **Fast code iteration tip (no SIF rebuild needed):**
@@ -295,7 +295,7 @@ bash artifact/apptainer/<profile>/dna_tar_to_apptainer_sif_converter.sh
 This script:
 1. Requires `$SCRATCH` and, when not already inside a SLURM job, re-execs itself inside a compute allocation (`salloc`/`srun`).
 2. Converts the Docker tar archive to a SIF image (`${SCRATCH}/sif/<project>-slurm-<version>-<suffix>.sif`) using `apptainer build`.
-3. **Automatically deletes the tar archive** after successful conversion to free disk space.
+3. Keeps the tar archive after successful conversion so it can be reused; remove it manually when it is no longer needed.
 
 > ⚠️ **Note:** If `apptainer build` fails, the script exits immediately and **preserves the tar archive** so you can retry the conversion.
 
@@ -475,7 +475,7 @@ bash artifact/apptainer/<profile>/dna_hpc_server_config.bash [--target-dir <TARG
 
 Also ensures the Apptainer SIF cache directory `${SCRATCH}/sif/` exists.
 
-This script (run **once** per HPC server setup): creates all 8 required super-project directories + conditionally runs `module load apptainer/<latest>` (tries highest version via `module spider`, falls back to default) + prompts for Docker Hub username and runs `apptainer registry login --username <username> docker://docker.io` interactively (no secrets stored by DNA).
+This script (run **once** per HPC server setup): creates all 8 required super-project directories + selects the first Apptainer module that loads and exposes `apptainer` (current-hierarchy versions before spider-only versions) + prompts for Docker Hub username and runs `apptainer registry login --username <username> docker://docker.io` interactively (no secrets stored by DNA). Set `APPTAINER_MODULE` to try a specific module first, or `APPTAINER_STDENV_FALLBACKS="StdEnv/2026 StdEnv/2023"` to override the StdEnv fallback list.
 
 #### `dna_tar_to_apptainer_sif_converter.sh` Options
 
@@ -490,7 +490,7 @@ bash artifact/apptainer/<profile>/dna_tar_to_apptainer_sif_converter.sh [--sourc
 
 **Requires `$SCRATCH`** — the SIF is built into `${SCRATCH}/sif/<project>-slurm-<version>-<suffix>.sif`.
 
-This script: requires `$SCRATCH`; guards against an architecture mismatch between the tar and the host (override with `APPTAINER_ALLOW_ARCH_MISMATCH=1`); when not already inside a SLURM job, re-execs itself inside a compute allocation via `salloc`/`srun` (auto-detects the SLURM account; tune with `APPTAINER_BUILD_MEM`/`CPUS`/`TIME`/`ACCOUNT`, disable with `APPTAINER_BUILD_NO_SALLOC=1`); conditionally runs `module load apptainer/<latest>`; sets `APPTAINER_CACHEDIR`/`APPTAINER_TMPDIR` on node-local scratch (`SLURM_TMPDIR`, falling back to `${SCRATCH}/tmp`); applies tunable squashfs compression when apptainer ≥ 1.4.0 (`APPTAINER_BUILD_COMPRESS`, default `none`); builds the SIF to a staging area first, then moves it to `${SCRATCH}/sif/`; and deletes the tar after successful conversion (preserved on failure).
+This script: requires `$SCRATCH`; guards against an architecture mismatch between the tar and the host (override with `APPTAINER_ALLOW_ARCH_MISMATCH=1`); when not already inside a SLURM job, re-execs itself inside a compute allocation via `salloc`/`srun` (auto-detects the SLURM account; tune with `APPTAINER_BUILD_MEM`/`CPUS`/`TIME`/`ACCOUNT`, disable with `APPTAINER_BUILD_NO_SALLOC=1`); selects the first Apptainer module that loads and exposes `apptainer` (override the first candidate with `APPTAINER_MODULE`, or configure StdEnv retries with `APPTAINER_STDENV_FALLBACKS`); sets `APPTAINER_CACHEDIR`/`APPTAINER_TMPDIR` on node-local scratch (`SLURM_TMPDIR`, falling back to `${SCRATCH}/tmp`); applies tunable squashfs compression when apptainer ≥ 1.4.0 (`APPTAINER_BUILD_COMPRESS`, default `none`); builds the SIF to a staging area first, then moves it to `${SCRATCH}/sif/`; and keeps the tar archive for reuse (remove it manually when no longer needed).
 
 #### `dna_registry_to_apptainer_sif_converter.sh` Options
 
@@ -516,7 +516,7 @@ This script is the **single source of truth for registry → SIF conversion**: i
 
 The conversion is deliberately **two-phase, never fused**: a single `apptainer build <sif> docker://…` was observed (Apptainer 1.4.5) to silently drop the baked-in super-project `.git` while exiting 0. Content guards run after packing and again after the move, and a failure keeps the sandbox so a retry skips the download.
 
-It also: requires `$SCRATCH`; conditionally runs `module load apptainer/<latest>` (plus `httpproxy` only when the fetch itself runs inside a job — disable with `APPTAINER_BUILD_NO_HTTPPROXY=1`); stages on node-local scratch (`SLURM_TMPDIR`, falling back to `${SCRATCH}/tmp`, never RAM-backed `/tmp`); prints a **progress heartbeat with stall detection** (`APPTAINER_BUILD_HEARTBEAT_SEC`, `APPTAINER_BUILD_STALL_SEC`) and caps each phase with a **watchdog based on the remaining SLURM wall time**; applies tunable squashfs compression when apptainer ≥ 1.4.0 (`APPTAINER_BUILD_COMPRESS`, default `default`); and moves the validated SIF into `${SCRATCH}/sif/`.
+It also: requires `$SCRATCH`; selects the first Apptainer module that loads and exposes `apptainer` (override with `APPTAINER_MODULE`; configure StdEnv retries with `APPTAINER_STDENV_FALLBACKS`) and loads `httpproxy` only when the fetch itself runs inside a job (disable with `APPTAINER_BUILD_NO_HTTPPROXY=1`); stages on node-local scratch (`SLURM_TMPDIR`, falling back to `${SCRATCH}/tmp`, never RAM-backed `/tmp`); prints a **progress heartbeat with stall detection** (`APPTAINER_BUILD_HEARTBEAT_SEC`, `APPTAINER_BUILD_STALL_SEC`) and caps each phase with a **watchdog based on the remaining SLURM wall time**; applies tunable squashfs compression when apptainer ≥ 1.4.0 (`APPTAINER_BUILD_COMPRESS`, default `default`); and moves the validated SIF into `${SCRATCH}/sif/`.
 
 ### `dna save --apptainer <profile> DIRPATH slurm`
 

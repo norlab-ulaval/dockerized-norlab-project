@@ -112,16 +112,56 @@ source "${PROFILE_ENV_FILE}" 2>/dev/null || {
 }
 
 # ====Load Apptainer module (HPC module system)====================================================
-# Try to load the highest available apptainer version; fallback to default.
-if command -v module &>/dev/null; then
-  _APPTAINER_LATEST_VERSION="$( module spider apptainer 2>&1 | grep -oE 'apptainer/[0-9]+\.[0-9]+\.[0-9]+' | sed 's|apptainer/||' | sort -V | tail -1 )"
-  if [[ -n "${_APPTAINER_LATEST_VERSION}" ]]; then
-    echo "[info] Loading Apptainer module version: ${_APPTAINER_LATEST_VERSION}" 1>&2
-    module load "apptainer/${_APPTAINER_LATEST_VERSION}"
-  else
-    echo "[info] Loading default Apptainer module" 1>&2
-    module load apptainer
+_apptainer_try_module_candidates() {
+  local -a _APPTAINER_MODULE_CANDIDATES=()
+  local _APPTAINER_CANDIDATE
+  local _APPTAINER_SEEN=" "
+
+  if [[ -n "${APPTAINER_MODULE:-}" ]]; then
+    _APPTAINER_MODULE_CANDIDATES+=("${APPTAINER_MODULE}")
   fi
+  while IFS= read -r _APPTAINER_CANDIDATE; do
+    [[ -n "${_APPTAINER_CANDIDATE}" ]] && _APPTAINER_MODULE_CANDIDATES+=("${_APPTAINER_CANDIDATE}")
+  done < <( module -t avail apptainer 2>&1 | grep -oE '^apptainer/[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -u | sort -t/ -k2 -V -r )
+  while IFS= read -r _APPTAINER_CANDIDATE; do
+    [[ -n "${_APPTAINER_CANDIDATE}" ]] && _APPTAINER_MODULE_CANDIDATES+=("${_APPTAINER_CANDIDATE}")
+  done < <( module spider apptainer 2>&1 | grep -oE 'apptainer/[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -u | sort -t/ -k2 -V -r )
+  _APPTAINER_MODULE_CANDIDATES+=("apptainer")
+
+  for _APPTAINER_CANDIDATE in "${_APPTAINER_MODULE_CANDIDATES[@]}"; do
+    [[ "${_APPTAINER_SEEN}" == *" ${_APPTAINER_CANDIDATE} "* ]] && continue
+    _APPTAINER_SEEN+="${_APPTAINER_CANDIDATE} "
+    if module load "${_APPTAINER_CANDIDATE}" &>/dev/null && command -v apptainer &>/dev/null; then
+      echo "[info] Loaded Apptainer Lmod module '${_APPTAINER_CANDIDATE}' -> $( command -v apptainer ) ($( apptainer --version 2>/dev/null ))" 1>&2
+      return 0
+    fi
+    module unload "${_APPTAINER_CANDIDATE}" &>/dev/null || true
+  done
+  return 1
+}
+
+if ! command -v apptainer &>/dev/null && command -v module &>/dev/null; then
+  if ! _apptainer_try_module_candidates; then
+    _APPTAINER_STDENV_FALLBACKS="${APPTAINER_STDENV_FALLBACKS-StdEnv/2026 StdEnv/2023}"
+    for _APPTAINER_STDENV in ${_APPTAINER_STDENV_FALLBACKS}; do
+      [[ -z "${_APPTAINER_STDENV}" ]] && continue
+      if module load "${_APPTAINER_STDENV}" &>/dev/null; then
+        echo "[info] Loaded Lmod module '${_APPTAINER_STDENV}'; retrying Apptainer module selection." 1>&2
+        _apptainer_try_module_candidates && break
+      fi
+    done
+  fi
+fi
+if ! command -v apptainer &>/dev/null; then
+  echo "[error] Unable to find or load Apptainer: 'apptainer' is not on PATH." 1>&2
+  if command -v module &>/dev/null; then
+    echo "[hint] Inspect available versions with: module load StdEnv/2026; module spider apptainer" 1>&2
+    echo "[hint] Override selection with APPTAINER_MODULE=apptainer/<version>." 1>&2
+    echo "[hint] Try other hierarchies with APPTAINER_STDENV_FALLBACKS='StdEnv/<year> ...'." 1>&2
+  else
+    echo "[hint] Install Apptainer or load it into PATH before running this script." 1>&2
+  fi
+  exit 1
 fi
 
 # Set APPTAINER_CACHEDIR and APPTAINER_TMPDIR to the local node scratch space.
