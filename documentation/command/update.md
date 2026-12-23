@@ -201,6 +201,28 @@ dna update --yes
 dna version
 ```
 
+## Shared installation
+
+DNA treats an installation as shared when the DNA repository's local `core.sharedRepository` setting has a sharing value (for example, `group` or `0660`), or when the `DNA_ROOT` directory is group-writable. Values such as `umask`, `false`, `no`, `off`, and `0` do not enable sharing. On shared installations, DNA updates use the configured sharing value, or `group` when sharing is enabled only by the directory permissions. The update also passes this setting to Git's submodule operations, so repositories under `.git/modules/` are covered automatically.
+
+### One-time administrator setup
+
+For a multi-user server, choose a group whose members are allowed to maintain the DNA installation, then run the following once as an administrator. Replace the example path and group with the values for your server:
+
+```bash
+DNA_ROOT="/opt/dockerized-norlab-project"
+DNA_GROUP="dna-users"
+
+sudo chgrp -R "${DNA_GROUP}" "${DNA_ROOT}"
+sudo chmod -R g+rwX "${DNA_ROOT}"
+sudo find "${DNA_ROOT}" -type d -exec chmod g+s {} +
+sudo git -C "${DNA_ROOT}" config core.sharedRepository group
+```
+
+Configure CI agent services with `UMask=0002` (for example, in the agent's systemd unit) to keep writes made outside `dna update` group-writable as well. Restart the agent service after changing its unit configuration.
+
+**Security:** Every member of the owning group can change DNA code that the other users run. Add only trusted users to that group.
+
 ## Troubleshooting
 
 ### Common Issues
