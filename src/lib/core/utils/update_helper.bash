@@ -41,6 +41,100 @@ test -d "${DNA_ROOT:?err}" || { echo -e "${dna_error_prefix} library load error!
 
 # ::::Update helper functions::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
+function dna::update_get_shared_repository_value() {
+    local shared_repository_value
+    local normalized_value
+
+    shared_repository_value=$(git -C "${DNA_ROOT}" config --local --get core.sharedRepository 2>/dev/null) || return 0
+    normalized_value=$(printf '%s' "${shared_repository_value}" | tr '[:upper:]' '[:lower:]')
+
+    case "${normalized_value}" in
+        ''|umask|false|no|off|0)
+            return 0
+            ;;
+    esac
+
+    printf '%s\n' "${shared_repository_value}"
+    return 0
+}
+
+function dna::update_is_shared_install() {
+    local shared_repository_value
+    local dna_root_details
+    local dna_root_mode
+
+    shared_repository_value=$(dna::update_get_shared_repository_value)
+    [[ -n "${shared_repository_value}" ]] && return 0
+
+    dna_root_details=$(ls -ldn "${DNA_ROOT}" 2>/dev/null) || return 1
+    dna_root_mode=${dna_root_details%% *}
+    [[ "${dna_root_mode:5:1}" == "w" ]]
+}
+
+function dna::update_run_with_shared_permissions() {
+    if ! dna::update_is_shared_install; then
+        "$@"
+        return $?
+    fi
+
+    (
+        umask "$(printf '%04o' "$(( 8#$(umask) & ~8#0070 ))")"
+        local config_count="${GIT_CONFIG_COUNT:-0}"
+        local shared_repository_value
+
+        if [[ ! "${config_count}" =~ ^[0-9]+$ ]]; then
+            config_count=0
+        fi
+
+        shared_repository_value=$(dna::update_get_shared_repository_value)
+        [[ -n "${shared_repository_value}" ]] || shared_repository_value="group"
+        export "GIT_CONFIG_KEY_${config_count}=core.sharedRepository"
+        export "GIT_CONFIG_VALUE_${config_count}=${shared_repository_value}"
+        export GIT_CONFIG_COUNT="$((config_count + 1))"
+        "$@"
+    )
+}
+
+function dna::update_print_permission_hint() {
+    local git_output="${1:-}"
+    local normalized_git_output
+    local quoted_dna_root
+    local dna_root_details
+    local dna_root_group
+    local quoted_dna_root_group
+    local shared_repository_value
+    local quoted_shared_repository_value
+
+    normalized_git_output=$(printf '%s' "${git_output}" | tr '[:upper:]' '[:lower:]')
+    if [[ "${normalized_git_output}" == *"permission denied (publickey"* ]] || \
+        [[ "${normalized_git_output}" == *"could not read from remote repository"* ]]; then
+        return 0
+    fi
+
+    if [[ ! "${normalized_git_output}" =~ (insufficient\ permission|failed\ to\ write\ object|unable\ to\ create\ .*permission\ denied|cannot\ (open|create|lock)\ .*permission\ denied|unable\ to\ unlink) ]]; then
+        return 0
+    fi
+
+    printf -v quoted_dna_root '%q' "${DNA_ROOT}"
+    if dna::update_is_shared_install; then
+        dna_root_details=$(ls -ldn "${DNA_ROOT}" 2>/dev/null)
+        dna_root_group=$(printf '%s\n' "${dna_root_details}" | awk '{print $4}')
+        [[ -n "${dna_root_group}" ]] || dna_root_group='<group>'
+        printf -v quoted_dna_root_group '%q' "${dna_root_group}"
+        shared_repository_value=$(dna::update_get_shared_repository_value)
+        [[ -n "${shared_repository_value}" ]] || shared_repository_value='group'
+        printf -v quoted_shared_repository_value '%q' "${shared_repository_value}"
+
+        n2st::print_msg_error "DNA repository permissions may prevent shared Git access. An administrator can repair them with:"
+        n2st::print_msg_error "sudo chgrp -R ${quoted_dna_root_group} ${quoted_dna_root} && sudo chmod -R g+rwX ${quoted_dna_root} && sudo find ${quoted_dna_root} -type d -exec chmod g+s {} + && sudo git -C ${quoted_dna_root} config core.sharedRepository ${quoted_shared_repository_value}"
+    else
+        n2st::print_msg_error "Check that the current user owns ${quoted_dna_root} and has write permission."
+        n2st::print_msg_error "For multi-user servers, see the \"Shared installation\" section in documentation/command/update.md."
+    fi
+
+    return 0
+}
+
 # =================================================================================================
 # Determines which branch (main or beta) has the latest release version.
 #
@@ -67,6 +161,7 @@ function dna::update_determine_latest_release_branch() {
     # ....Setup....................................................................................
     local main_version
     local beta_version
+    local git_output
     local tmp_cwd
     tmp_cwd=$(pwd)
 
@@ -74,11 +169,13 @@ function dna::update_determine_latest_release_branch() {
 
     # ....Begin....................................................................................
     # Fetch all remote branches and tags
-    git fetch --tags origin >/dev/null 2>&1 || {
+    if ! git_output=$(git fetch --tags origin 2>&1); then
         n2st::print_msg_error "Failed to fetch remote branches and tags from origin";
+        [[ -n "${git_output}" ]] && printf '%s\n' "${git_output}" 1>&2
+        dna::update_print_permission_hint "${git_output}"
         cd "${tmp_cwd}";
         return 1;
-    }
+    fi
 
     # Get latest version from main branch
     main_version=$(git tag -l --merged origin/main 2>/dev/null | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
@@ -149,17 +246,20 @@ function dna::update_fetch_remote_latest_version() {
     # If --include-prerelease flag is used, get latest from both branches, otherwise only main
     local target_branch="${1:-auto}"
     local latest_remote_version
+    local git_output
     local tmp_cwd
     tmp_cwd=$(pwd)
 
     cd "${DNA_ROOT:?err}" || return 1
 
     # Fetch remote tags and branches
-    git fetch --tags origin >/dev/null 2>&1 || {
+    if ! git_output=$(git fetch --tags origin 2>&1); then
         n2st::print_msg_error "Failed to fetch remote tags from origin";
+        [[ -n "${git_output}" ]] && printf '%s\n' "${git_output}" 1>&2
+        dna::update_print_permission_hint "${git_output}"
         cd "${tmp_cwd}";
         return 1;
-    }
+    fi
 
     if [[ "${target_branch}" == "beta" ]]; then
         # Get latest version from beta branch (including beta tags)
@@ -170,7 +270,16 @@ function dna::update_fetch_remote_latest_version() {
     else
         # Auto-determine which branch has the latest release
         local release_branch
-        release_branch=$(dna::update_determine_latest_release_branch)
+        release_branch=$(dna::update_determine_latest_release_branch) || {
+            cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
+            return 1
+        }
+
+        if [[ -z "${release_branch}" ]]; then
+            n2st::print_msg_error "Could not determine latest release branch"
+            cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
+            return 1
+        fi
 
         if [[ "${release_branch}" == "beta" ]]; then
             latest_remote_version=$(git tag -l --merged origin/beta 2>/dev/null | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+(\-beta\.[0-9]+)?$' | sort -V | tail -n1)
@@ -418,7 +527,16 @@ function dna::update_perform_update() {
         checkout_branch="main"
     else
         # Auto-determine the branch with latest release
-        checkout_branch=$(dna::update_determine_latest_release_branch)
+        checkout_branch=$(dna::update_determine_latest_release_branch) || {
+            cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
+            return 1
+        }
+
+        if [[ -z "${checkout_branch}" ]]; then
+            n2st::print_msg_error "Could not determine latest release branch"
+            cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
+            return 1
+        fi
     fi
 
     n2st::print_msg "Updating DNA repository to latest release from '${checkout_branch}' branch..."
@@ -436,7 +554,8 @@ function dna::update_perform_update() {
     # Always fetch first so local refs are up-to-date before checkout/pull/reset.
     if ! git_output=$(git fetch --tags --prune origin "${checkout_branch}" 2>&1); then
         n2st::print_msg_error "Failed to fetch from origin for branch: ${checkout_branch}"
-        printf '%s\n' "${git_output}" 1>&2
+        [[ -n "${git_output}" ]] && printf '%s\n' "${git_output}" 1>&2
+        dna::update_print_permission_hint "${git_output}"
         cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
         return 1
     fi
@@ -464,7 +583,8 @@ function dna::update_perform_update() {
         n2st::print_msg "Attempting self-healing recovery (hard reset to 'origin/${checkout_branch}')..."
         if ! git_output=$(git reset --hard "origin/${checkout_branch}" 2>&1); then
             n2st::print_msg_error "Failed to hard-reset DNA repository to 'origin/${checkout_branch}'"
-            printf '%s\n' "${git_output}" 1>&2
+            [[ -n "${git_output}" ]] && printf '%s\n' "${git_output}" 1>&2
+            dna::update_print_permission_hint "${git_output}"
             cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
             return 1
         fi
@@ -473,7 +593,8 @@ function dna::update_perform_update() {
         # Re-sync submodules to match the new HEAD.
         if ! git_output=$(git submodule sync --recursive 2>&1 && git submodule update --init --recursive 2>&1); then
             n2st::print_msg_error "Failed to re-sync DNA submodules after recovery"
-            printf '%s\n' "${git_output}" 1>&2
+            [[ -n "${git_output}" ]] && printf '%s\n' "${git_output}" 1>&2
+            dna::update_print_permission_hint "${git_output}"
             cd "${tmp_cwd}" || { n2st::print_msg_error "Return to original dir error"; return 1; }
             return 1
         fi
