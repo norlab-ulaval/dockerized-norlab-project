@@ -66,7 +66,7 @@ This installs the skill in `.agents/skills/dna/`, the project skills directory r
 | `repo` + `agents` | `dna skills` | Yes, in a trusted project | Yes, it is the shared project skills directory | In Air in JetBrains IDEs only, through the shared directory |
 | `repo` + `claude` | `dna skills --destination=claude` | No, Junie only offers to import it | Claude Agent only | Yes |
 | `repo` + `junie` | `dna skills --destination=junie` | Yes | Not listed | No |
-| `global` + `agents` | `dna skills --install-level=global` | Yes | Not scanned by default; can be added in `Manage Skill Directories` | Not listed |
+| `global` + `agents` | `dna skills --install-level=global` | Yes | Not scanned by default; can be added in `Manage Skill Folders` | Not listed |
 | `global` + `claude` | `dna skills --install-level=global --destination=claude` | No | Scanned by default, Claude Agent only | Yes, also outside the IDE |
 | `global` + `junie` | `dna skills --install-level=global --destination=junie` | Yes | Not listed | No |
 
@@ -163,7 +163,7 @@ rm -r .agents/skills/dna
 
 ### Prefer The Repo Level
 
-The `repo` level is recommended: the skill is versioned with the project, your teammates get it, and it is the level read by Air in JetBrains IDEs. For a `global` install, prefer `--destination=claude` or `--destination=junie` according to your agent, since `~/.agents/skills` is not scanned by Air in JetBrains IDEs unless you add it in `Manage Skill Directories`.
+The `repo` level is recommended: the skill is versioned with the project, your teammates get it, and it is the level read by Air in JetBrains IDEs. For a `global` install, prefer `--destination=claude` or `--destination=junie` according to your agent, since `~/.agents/skills` is not scanned by Air in JetBrains IDEs unless you add it in `Manage Skill Folders`.
 
 ### Docker Build Context
 
