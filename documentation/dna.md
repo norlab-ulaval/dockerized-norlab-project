@@ -24,6 +24,7 @@
   - [config](#config) - Show configuration
   - [version](#version) - Show DNA version
   - [update](#update) - Update DNA to latest version
+  - [skills](#skills) - Install the DNA agent skill for AI coding agents
   - [help](#help) - Show help information
 
 ## Overview
@@ -198,6 +199,18 @@ dna update [OPTIONS]
 
 ---
 
+### skills
+Install the DNA agent skill that teaches AI coding agents how to use DNA.
+
+**Quick Reference:**
+```bash
+dna skills [OPTIONS]
+```
+
+**[→ Detailed Documentation](command/skills.md)** · **[AI Agent Skill Guide](ai_agent_skill.md)**
+
+---
+
 ### help
 Show help information for DNA or specific commands.
 
@@ -213,3 +226,4 @@ dna COMMAND --help
 - [Installation Guide](install.md)
 - [Project Initialization & Configuration](project_initialization_and_configuration.md)
 - [IDE Integration](ide_integration.md)
+- [AI Agent Skill](ai_agent_skill.md)
