@@ -107,7 +107,10 @@ function dna::update_command() {
       n2st::print_msg "Checking for DNA updates..."
     fi
 
-    latest_remote_version=$(dna::update_fetch_remote_latest_version "${target_branch}")
+    if ! latest_remote_version=$(dna::update_run_with_shared_permissions dna::update_fetch_remote_latest_version "${target_branch}"); then
+        n2st::print_msg_error "Unable to check for DNA updates"
+        return 1
+    fi
 
     # Check if remote version is newer
     local msg
@@ -134,7 +137,7 @@ function dna::update_command() {
 
     if [[ "${force_update}" == true ]]; then
         # Force update with --yes flag
-        dna::update_perform_update "${target_branch}"
+        dna::update_run_with_shared_permissions dna::update_perform_update "${target_branch}"
     elif ! dna::update_is_remote_newer "${current_version}" "${latest_remote_version}"; then
         # No update available
         return 0
@@ -147,14 +150,14 @@ function dna::update_command() {
         if [[ "${auto_update_setting}" == "true" ]] || [[ "${auto_update_prerelease_setting}" == "true" ]]; then
             # Auto-update enabled (either regular or prerelease)
             n2st::print_msg "Auto-update enabled, updating DNA..."
-            dna::update_perform_update "${target_branch}"
+            dna::update_run_with_shared_permissions dna::update_perform_update "${target_branch}"
         else
             # Ask user for confirmation
             n2st::print_msg "Would you like to update DNA now? [y/N]"
             read -n 1 -r response
             echo
             if [[ ${response} =~ ^(y|Y)$ ]]; then
-              dna::update_perform_update "${target_branch}"
+              dna::update_run_with_shared_permissions dna::update_perform_update "${target_branch}"
             else
               n2st::print_msg "DNA update skipped. Run 'dna update --yes' to update without confirmation."
               return 0

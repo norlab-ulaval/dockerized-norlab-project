@@ -165,8 +165,8 @@ function git() {
       return 0
       ;;
     "submodule")
-      if [[ "${DNA_TEST_SUBMODULE_FAIL:-0}" == "1" ]]; then
-        echo "Mock git submodule failure" >&2
+      if [[ "${DNA_TEST_SUBMODULE_FAIL:-0}" == "1" && "$2" == "update" ]]; then
+        echo "error: insufficient permission for updating submodule" >&2
         return 1
       fi
       echo "Mock git submodule $*"
@@ -270,6 +270,212 @@ teardown_file() {
 
 # Note: most fct are indirectly tested via 'test_update.bats' and 'test_dna.bats' for now
 # (NICE TO HAVE) ToDo: implement missing unit-tests (ref task NMO-785)
+
+function update_test_reset_install() {
+  command git init -q "${DNA_ROOT}" >/dev/null 2>&1
+  command git -C "${DNA_ROOT}" config --local --unset-all core.sharedRepository >/dev/null 2>&1 || true
+  chmod 755 "${DNA_ROOT}"
+}
+
+@test "dna::update_is_shared_install › detects group-writable DNA_ROOT" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+
+  run dna::update_is_shared_install
+
+  assert_success
+}
+
+@test "dna::update_is_shared_install › rejects a private install without sharing config" {
+  update_test_reset_install
+
+  run dna::update_is_shared_install
+
+  assert_equal 1 "${status}"
+}
+
+@test "dna::update_is_shared_install › detects repository sharing config" {
+  update_test_reset_install
+  command git -C "${DNA_ROOT}" config --local core.sharedRepository group
+
+  run dna::update_is_shared_install
+
+  assert_success
+}
+
+@test "dna::update_is_shared_install › treats non-sharing values case-insensitively" {
+  update_test_reset_install
+
+  for value in umask false no off 0 UMASK FALSE NO OFF; do
+    command git -C "${DNA_ROOT}" config --local --unset-all core.sharedRepository >/dev/null 2>&1 || true
+    printf '\n[core]\n\tsharedRepository = %s\n' "${value}" >> "${DNA_ROOT}/.git/config"
+    run dna::update_is_shared_install
+    assert_equal 1 "${status}"
+  done
+}
+
+@test "dna::update_run_with_shared_permissions › leaves non-shared command unchanged" {
+  update_test_reset_install
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+  local original_umask
+  original_umask=$(umask)
+  umask 0027
+
+  run dna::update_run_with_shared_permissions bash -c 'printf "%s\n" "$(umask)" "${GIT_CONFIG_COUNT-unset}"'
+
+  assert_success
+  assert_output $'0027\nunset'
+  umask "${original_umask}"
+}
+
+@test "dna::update_run_with_shared_permissions › enables sharing for group-writable install" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+  local original_umask
+  original_umask=$(umask)
+  umask 0027
+
+  run dna::update_run_with_shared_permissions bash -c 'printf "%s\n" "$(umask)" "${GIT_CONFIG_COUNT}" "${GIT_CONFIG_KEY_0}" "${GIT_CONFIG_VALUE_0}"'
+
+  assert_success
+  assert_output $'0007\n1\ncore.sharedRepository\ngroup'
+  assert_equal "0027" "$(umask)"
+  umask "${original_umask}"
+}
+
+@test "dna::update_run_with_shared_permissions › preserves repository sharing value" {
+  update_test_reset_install
+  command git -C "${DNA_ROOT}" config --local core.sharedRepository 0660
+
+  run dna::update_run_with_shared_permissions bash -c 'printf "%s\n" "${GIT_CONFIG_VALUE_0}"'
+
+  assert_success
+  assert_output "0660"
+}
+
+@test "dna::update_run_with_shared_permissions › appends to existing Git config variables" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+  export GIT_CONFIG_COUNT=1
+  export GIT_CONFIG_KEY_0=user.name
+  export GIT_CONFIG_VALUE_0=test-user
+
+  run dna::update_run_with_shared_permissions bash -c 'printf "%s\n" "${GIT_CONFIG_COUNT}" "${GIT_CONFIG_KEY_0}" "${GIT_CONFIG_VALUE_0}" "${GIT_CONFIG_KEY_1}" "${GIT_CONFIG_VALUE_1}"'
+
+  assert_success
+  assert_output $'2\nuser.name\ntest-user\ncore.sharedRepository\ngroup'
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+}
+
+@test "dna::update_run_with_shared_permissions › treats a non-numeric config count as zero" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+  export GIT_CONFIG_COUNT=invalid
+
+  run dna::update_run_with_shared_permissions bash -c 'printf "%s\n" "${GIT_CONFIG_COUNT}" "${GIT_CONFIG_KEY_0}" "${GIT_CONFIG_VALUE_0}"'
+
+  assert_success
+  assert_output $'1\ncore.sharedRepository\ngroup'
+  unset GIT_CONFIG_COUNT
+}
+
+@test "dna::update_run_with_shared_permissions › returns command status in both install modes" {
+  update_test_reset_install
+  run dna::update_run_with_shared_permissions bash -c 'exit 37'
+  assert_equal 37 "${status}"
+
+  chmod 775 "${DNA_ROOT}"
+  run dna::update_run_with_shared_permissions bash -c 'exit 37'
+  assert_equal 37 "${status}"
+}
+
+@test "dna::update_print_permission_hint › uses DNA_ROOT group ID for shared repairs" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+  local dna_root_group
+  dna_root_group=$(ls -ldn "${DNA_ROOT}" | awk '{print $4}')
+
+  run dna::update_print_permission_hint "error: insufficient permission for adding an object to repository database"
+
+  assert_success
+  assert_output --partial "sudo chgrp -R ${dna_root_group}"
+  assert_output --partial "sudo chmod -R g+rwX"
+  assert_output --partial "sudo git -C ${DNA_ROOT} config core.sharedRepository group"
+  refute_output --partial "norlabserveradmin"
+}
+
+@test "dna::update_print_permission_hint › preserves configured sharing value in repair command" {
+  update_test_reset_install
+  command git -C "${DNA_ROOT}" config --local core.sharedRepository 0660
+
+  run dna::update_print_permission_hint "error: insufficient permission for adding an object to repository database"
+
+  assert_success
+  assert_output --partial "config core.sharedRepository 0660"
+}
+
+@test "dna::update_print_permission_hint › gives private install ownership guidance only" {
+  update_test_reset_install
+
+  run dna::update_print_permission_hint "error: insufficient permission for adding an object to repository database"
+
+  assert_success
+  assert_output --partial "current user owns"
+  assert_output --partial "documentation/command/update.md"
+  refute_output --partial "chgrp"
+  refute_output --partial "g+rwX"
+  refute_output --partial "core.sharedRepository"
+}
+
+@test "dna::update_print_permission_hint › matches capitalized local Git permission errors" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+
+  run dna::update_print_permission_hint "Unable to create '/opt/dna/.git/index.lock': Permission denied"
+
+  assert_success
+  assert_output --partial "DNA repository permissions may prevent shared Git access"
+}
+
+@test "dna::update_print_permission_hint › suppresses remote authentication errors" {
+  update_test_reset_install
+
+  run dna::update_print_permission_hint "git@github.com: Permission denied (publickey)."
+
+  assert_success
+  assert_output ""
+
+  run dna::update_print_permission_hint "fatal: Could not read from remote repository."
+
+  assert_success
+  assert_output ""
+}
+
+@test "dna::update_print_permission_hint › ignores unrelated errors" {
+  update_test_reset_install
+
+  run dna::update_print_permission_hint "fatal: the remote end hung up unexpectedly"
+
+  assert_success
+  assert_output ""
+}
+
+@test "dna::update_perform_update › shows permission hint when submodule update fails" {
+  update_test_reset_install
+  chmod 775 "${DNA_ROOT}"
+  export DNA_TEST_DIRTY=1
+  export DNA_TEST_SUBMODULE_FAIL=1
+
+  run dna::update_perform_update
+
+  assert_failure
+  assert_output --partial "Failed to re-sync DNA submodules after recovery"
+  assert_output --partial "insufficient permission for updating submodule"
+  assert_output --partial "sudo chgrp -R"
+
+  unset DNA_TEST_DIRTY DNA_TEST_SUBMODULE_FAIL
+}
 
 @test "dna::update_is_remote_newer function › expect correct version comparison" {
   # Test case: Test simplified version comparison function directly
@@ -457,6 +663,24 @@ teardown_file() {
 
   # No mutation must have happened
   run grep -c "git checkout\|git reset --hard\|git pull" "${DNA_TEST_GIT_LOG}"
+  assert_output "0"
+
+  unset DNA_TEST_FETCH_FAIL DNA_TEST_GIT_LOG
+}
+
+@test "dna::update_perform_update › failed branch determination aborts before update fetch" {
+  export DNA_TEST_FETCH_FAIL=1
+  export DNA_TEST_GIT_LOG="${MOCK_DNA_DIR}/git_calls.log"
+  : > "${DNA_TEST_GIT_LOG}"
+
+  run dna::update_perform_update
+  assert_failure
+  assert_output --partial "Failed to fetch remote branches and tags from origin"
+  assert_output --partial "Mock git fetch failure"
+  refute_output --partial "Updating DNA repository to latest release from '' branch"
+
+  assert_file_contains "${DNA_TEST_GIT_LOG}" "git fetch --tags origin"
+  run grep -c "git fetch --tags --prune origin" "${DNA_TEST_GIT_LOG}"
   assert_output "0"
 
   unset DNA_TEST_FETCH_FAIL DNA_TEST_GIT_LOG

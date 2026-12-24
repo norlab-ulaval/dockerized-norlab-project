@@ -115,6 +115,10 @@ function n2st::print_msg() {
 function git() {
   case "$1" in
     "fetch")
+      if [[ "${DNA_TEST_FETCH_FAIL:-0}" == "1" ]]; then
+        echo "Mock git fetch failure" >&2
+        return 1
+      fi
       # Accept 'git fetch --tags origin', 'git fetch --all --tags origin',
       # and the self-healing pre-flight 'git fetch --tags --prune origin <branch>'.
       if [[ "$2" == "--tags" && "$3" == "origin" ]]; then
@@ -361,6 +365,22 @@ teardown_file() {
 
   # Should output up to date message
   assert_output --partial "Update available: 0.9.0 → 1.2.0"
+}
+
+@test "dna::update_command with fetch failure › report error without claiming up to date" {
+  export DNA_TEST_FETCH_FAIL=1
+  export DNA_VERSION="1.2.0"
+
+  run bash -c "source ${MOCK_DNA_DIR}/src/lib/commands/update.bash && dna::update_command --yes"
+
+  assert_failure
+  assert_output --partial "Unable to check for DNA updates"
+  assert_output --partial "Failed to fetch remote tags from origin"
+  assert_output --partial "Mock git fetch failure"
+  refute_output --partial "Already up to date"
+  refute_output --partial "Updating DNA repository"
+
+  unset DNA_TEST_FETCH_FAIL
 }
 
 @test "dna::update_command with no arguments and update available, no auto-update, user declines › expect skip message" {
