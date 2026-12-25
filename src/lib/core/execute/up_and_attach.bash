@@ -246,7 +246,9 @@ function dna::up_and_attach() {
   fi
 
 
-  if [[ $(dna::excute_compose  --verbosity 0 --docker-cmd ps --compose-path "${compose_path}" -f "${compose_file}" -- --format "{{.Name}} {{.Service}} {{.State}}") == "${DN_CONTAINER_NAME:?err} ${the_service} running" ]]; then
+  local compose_ps_output
+  compose_ps_output=$(dna::excute_compose  --verbosity 0 --docker-cmd ps --compose-path "${compose_path}" -f "${compose_file}" -- --format "{{.Name}} {{.Service}} {{.State}}")
+  if grep -Fxq -- "${DN_CONTAINER_NAME:?err} ${the_service} running" <<< "${compose_ps_output}"; then
 
     if [[ ${no_up} != true ]]; then
       n2st::print_msg "Service ${MSG_DIMMED_FORMAT}${the_service}${MSG_END_FORMAT} is already running"

@@ -38,6 +38,7 @@ DOCUMENTATION_BUFFER_DNA=$( cat <<'EOF'
 #   config      Show parsed docker compose configuration
 #   version     Show DNA version
 #   update      Update DNA to latest version
+#   skills      Install the DNA agent skill for AI coding agents
 #   help        Show this help message
 #
 # Run 'dna COMMAND --help' for more information on a command.
@@ -206,6 +207,11 @@ function dna::entrypoint() {
       update)
           source "${DNA_LIB_PATH}/commands/update.bash" || exit 1
           dna::update_command "$@"
+          exit $?
+          ;;
+      skills)
+          source "${DNA_LIB_PATH}/commands/skills.bash" || exit 1
+          dna::skills_command "$@"
           exit $?
           ;;
       project)
