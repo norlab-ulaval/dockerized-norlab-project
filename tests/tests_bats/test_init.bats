@@ -52,7 +52,29 @@ setup_file() {
   
   local current_scheme_version
   current_scheme_version=$(grep "DNA_RELEASE_CONFIG_SCHEME_VERSION=" "${BATS_DOCKER_WORKDIR}/.env.dockerized-norlab-project" | cut -d'=' -f2)
-  # Mock repo dockerized-norlab-project-mock-EMPTY is cloned in setup()
+
+  # Clone the mock repo dockerized-norlab-project-mock-EMPTY only once per test file. Each test
+  # gets its own copy in setup(). This keeps the network access to a single, retried, clone.
+  export TEST_EMPTY_REPO_CACHE=$(temp_make)
+  local empty_repo_url="https://github.com/norlab-ulaval/dockerized-norlab-project-mock-EMPTY.git"
+  local empty_repo_cache_path="${TEST_EMPTY_REPO_CACHE}/dockerized-norlab-project-mock-EMPTY"
+  local clone_max_attempt=5
+  local clone_attempt
+  local -a clone_flags=()
+  for (( clone_attempt = 1; clone_attempt <= clone_max_attempt; clone_attempt++ )); do
+    if git "${clone_flags[@]}" clone "${empty_repo_url}" "${empty_repo_cache_path}"; then
+      break
+    fi
+    echo "git clone ${empty_repo_url} failed (attempt ${clone_attempt}/${clone_max_attempt})" >&2
+    rm -rf "${empty_repo_cache_path}"
+    if [[ ${clone_attempt} -eq ${clone_max_attempt} ]]; then
+      echo "Could not clone ${empty_repo_url} after ${clone_max_attempt} attempts" >&2
+      return 1
+    fi
+    # Fallback to HTTP/1.1 on retry, it is more tolerant to flaky proxy/network than HTTP/2
+    clone_flags=(-c http.version=HTTP/1.1)
+    sleep $(( clone_attempt * 5 ))
+  done
 
   # Create temporary directory for tests
   export MOCK_DNA_DIR=$(temp_make)
@@ -196,7 +218,8 @@ setup() {
     export TEST_TMP_REPO_ROOT=$(temp_make)
   fi
   cd "${TEST_TMP_REPO_ROOT}" || exit 1
-  git clone https://github.com/norlab-ulaval/dockerized-norlab-project-mock-EMPTY.git
+  # Copy the repository cloned once in setup_file() (preserve .git and the origin remote)
+  cp -R "${TEST_EMPTY_REPO_CACHE:?err}/dockerized-norlab-project-mock-EMPTY" "${TEST_TMP_REPO_ROOT}/"
   export TEST_EMPTY_REPO="${TEST_TMP_REPO_ROOT}/dockerized-norlab-project-mock-EMPTY"
   cd "${TEST_EMPTY_REPO}" || exit 1
 
@@ -214,6 +237,9 @@ teardown() {
 teardown_file() {
   # Clean up temporary directories
   temp_del "${MOCK_DNA_DIR}"
+  if [[ -n "${TEST_EMPTY_REPO_CACHE}" && -d "${TEST_EMPTY_REPO_CACHE}" ]]; then
+    temp_del "${TEST_EMPTY_REPO_CACHE}"
+  fi
 }
 
 # ====Test cases==================================================================================
