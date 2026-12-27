@@ -67,7 +67,6 @@ services:
       - apparmor=unconfined
     cap_add:
       - SYS_PTRACE
-      - SYS_NICE
     network_mode: host    # allow the container to have full access to the host’s networking system
     pid: host
     ipc: host   # see comment  https://stable-baselines3.readthedocs.io/en/master/guide/install.html#run-the-images-cpu-gpu

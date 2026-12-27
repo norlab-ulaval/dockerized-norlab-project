@@ -693,8 +693,8 @@ with an explicit error message.
 X11 bind mounts (`/tmp/.X11-unix`) are excluded from HPC Apptainer jobs — HPC nodes
 typically have no display server.
 
-### `cap_add: SYS_PTRACE, SYS_NICE`
-These capabilities may require HPC admin to configure `allow setuid = yes` in
+### `cap_add: SYS_PTRACE`
+This capability may require HPC admin to configure `allow setuid = yes` in
 `apptainer.conf`. Check with your HPC support team.
 
 ## Testing
