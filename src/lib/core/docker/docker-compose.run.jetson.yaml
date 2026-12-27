@@ -51,7 +51,12 @@ x-jetson-common: &jetson-common
   ulimits: # Real-Time related: See https://github.com/2b-t/docker-realtime?tab=readme-ov-file
     rtprio: 99
     rttime: -1 # corresponds to 'unlimited'
-    memlock: 8428281856
+    # (CRITICAL) ToDo: assess >> next bloc ↓↓
+    memlock: -1 # corresponds to 'unlimited'. Use conservative value 8428281856 otherwise (i.e., ~8Gb)
+    stack: 67108864      # 64 MB; CUDA needs >8 MB, default 8 MB causes crashes with large kernels
+    nofile:
+      soft: 65536        # high open-file count for many DataLoader workers + tensorboard
+      hard: 65536
   network_mode: host    # allow the container to have full access to the host’s networking system
   pid: host
   ipc: host   # see comment  https://stable-baselines3.readthedocs.io/en/master/guide/install.html#run-the-images-cpu-gpu
