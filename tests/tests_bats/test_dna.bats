@@ -117,6 +117,13 @@ function dna::update_command() {
 }
 EOF
 
+  cat > "${MOCK_DNA_DIR}/src/lib/commands/skills.bash" << 'EOF'
+function dna::skills_command() {
+  echo "Mock dna::skills_command called with args: $*"
+  return 0
+}
+EOF
+
 
   cat > "${MOCK_DNA_DIR}/src/lib/commands/project.bash" << 'EOF'
 DOCUMENTATION_BUFFER_PROJECT="
@@ -384,6 +391,39 @@ teardown_file() {
 
   # Should call the update function
   assert_output --partial "Mock dna::update_command called with args:"
+}
+
+@test "dna skills command › expect skills function to be called" {
+  # Test case: When dna is called with 'skills' command, it should call the skills function
+  run bash "${MOCK_DNA_DIR}"/src/bin/dna skills
+
+  # Should succeed
+  assert_success
+
+  # Should call the skills function
+  assert_output --partial "Mock dna::skills_command called with args:"
+}
+
+@test "dna skills command with options › expect options passed to skills function" {
+  # Test case: When dna is called with 'skills' command and options, it should pass the options to the skills function
+  run bash "${MOCK_DNA_DIR}"/src/bin/dna skills --install-level=global --destination claude
+
+  # Should succeed
+  assert_success
+
+  # Should call the skills function with the options
+  assert_output --partial "Mock dna::skills_command called with args: --install-level=global --destination claude"
+}
+
+@test "dna help command › expect skills command listed" {
+  # Test case: The entrypoint help message should list the 'skills' command
+  run bash "${MOCK_DNA_DIR}"/src/bin/dna help
+
+  # Should succeed
+  assert_success
+
+  # Should list the skills command
+  assert_output --partial "skills"
 }
 
 

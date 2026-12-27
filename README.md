@@ -269,6 +269,7 @@ dna down
   - [dna config](documentation/command/config.md) - Show configuration
   - [dna version](documentation/command/version.md) - Show DNA version
   - [dna update](documentation/command/update.md) - Update DNA to latest version
+  - [dna skills](documentation/command/skills.md) - Install the DNA agent skill for AI coding agents
 
 ### ⚙️ Setup & Configuration
 
@@ -277,6 +278,7 @@ dna down
 - **[Compose Overrides & Orchestration](documentation/compose_overrides_and_orchestration.md)** - How DNA discovers and applies Docker Compose override files, with simple recipes
 - **[Offline Installation Guide](documentation/offline_installation.md)** - Complete guide for installing DNA in environments without internet connectivity
 - **[IDE Integration](documentation/ide_integration.md)** - Setup instructions for development environments and IDEs
+- **[AI Agent Skill](documentation/ai_agent_skill.md)** - Install and use the `dna` skill that teaches AI coding agents (Junie, Air, Claude Code) how to use DNA
 
 ---
 
