@@ -32,7 +32,6 @@ docker run \
   --security-opt seccomp=unconfined \
   --security-opt apparmor=unconfined \
   --cap-add SYS_PTRACE \
-  --cap-add SYS_NICE \
   --pid host \
   --ipc host \
   --init \

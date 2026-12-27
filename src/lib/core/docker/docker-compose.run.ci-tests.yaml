@@ -51,11 +51,6 @@ services:
       - apparmor=unconfined
     cap_add:
       - SYS_PTRACE
-      - SYS_NICE
-    ulimits:  # Real-Time related: See https://github.com/2b-t/docker-realtime?tab=readme-ov-file
-      rtprio: 99
-      rttime: -1 # corresponds to 'unlimited'
-      memlock: 8428281856
     pid: host
     ipc: host   # see comment  https://stable-baselines3.readthedocs.io/en/master/guide/install.html#run-the-images-cpu-gpu
     init: true  # Propagate exit code (See remark in task NMO-266)
